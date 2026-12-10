@@ -3610,6 +3610,11 @@ static switch_status_t voicemail_leave_main(switch_core_session_t *session, vm_p
 		vm_execute_sql_callback(profile, profile->mutex, sqlstmt, sql2str_callback, &callback);
 
 		if (atoi(disk_usage) >= disk_quota) {
+			switch_event_t *quota_event = NULL;
+			if (switch_event_create_subclass(&quota_event, SWITCH_EVENT_CUSTOM, VM_EVENT_MAINT) == SWITCH_STATUS_SUCCESS) {
+				switch_event_add_header_string(quota_event, SWITCH_STACK_BOTTOM, "VM-Action", "disk-quota-exceeded");
+				switch_event_fire(&quota_event);
+			}
 			switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_NOTICE, "Voicemail disk quota is exceeded for %s\n", id);
 			TRY_CODE(switch_ivr_phrase_macro(session, VM_DISK_QUOTA_EXCEEDED_MACRO, NULL, NULL, NULL));
 			goto end;
