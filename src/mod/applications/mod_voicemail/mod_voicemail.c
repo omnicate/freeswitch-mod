@@ -2718,9 +2718,10 @@ static void voicemail_check_main(switch_core_session_t *session, vm_profile_t *p
 }
 
 
-typedef struct {
-	switch_bool_t known;
-	switch_bool_t deposited;
+typedef enum {
+	VM_DEPOSIT_NOT_SAVED,
+	VM_DEPOSIT_SAVED,
+	VM_DEPOSIT_UNKNOWN
 } vm_deposit_status_t;
 
 static switch_status_t deliver_vm(vm_profile_t *profile,
@@ -2935,8 +2936,7 @@ static switch_status_t deliver_vm(vm_profile_t *profile,
 		insert_status = vm_execute_sql(profile, usql, profile->mutex);
 		if (deposit) {
 			/* A failed SQL call can leave the actual write outcome unknown. */
-			deposit->deposited = insert_status == SWITCH_STATUS_SUCCESS;
-			deposit->known = deposit->deposited;
+			*deposit = insert_status == SWITCH_STATUS_SUCCESS ? VM_DEPOSIT_SAVED : VM_DEPOSIT_UNKNOWN;
 		}
 		switch_safe_free(usql);
 
@@ -3423,7 +3423,8 @@ static switch_status_t voicemail_leave_main(switch_core_session_t *session, vm_p
 	switch_bool_t skip_record_urgent_check = switch_channel_var_true(channel, "skip_record_urgent_check");
 	switch_bool_t voicemail_skip_goodbye = switch_channel_var_true(channel, "voicemail_skip_goodbye");
 	switch_bool_t vm_enabled = SWITCH_TRUE;
-	vm_deposit_status_t deposit = { .known = SWITCH_TRUE, .deposited = SWITCH_FALSE };
+	vm_deposit_status_t deposit = VM_DEPOSIT_NOT_SAVED;
+	const char *deposited = NULL;
 
 	switch_channel_set_variable(channel, "skip_greeting", NULL);
 	switch_channel_set_variable(channel, "skip_instructions", NULL);
@@ -3717,7 +3718,17 @@ static switch_status_t voicemail_leave_main(switch_core_session_t *session, vm_p
 
   end:
 
-	switch_channel_set_variable(channel, "vm_deposited", deposit.known ? (deposit.deposited ? "true" : "false") : NULL);
+	switch (deposit) {
+	case VM_DEPOSIT_NOT_SAVED:
+		deposited = "false";
+		break;
+	case VM_DEPOSIT_SAVED:
+		deposited = "true";
+		break;
+	case VM_DEPOSIT_UNKNOWN:
+		break;
+	}
+	switch_channel_set_variable(channel, "vm_deposited", deposited);
 	xml_safe_free(x_user);
 
 	switch_safe_free(file_path);
