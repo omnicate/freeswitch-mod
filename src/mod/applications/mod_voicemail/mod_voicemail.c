@@ -2729,7 +2729,8 @@ static switch_status_t deliver_vm(vm_profile_t *profile,
 								  const char *caller_id_name,
 								  const char *caller_id_number,
 								  const char *forwarded_by,
-								  switch_bool_t copy, const char *use_uuid, switch_core_session_t *session)
+								  switch_bool_t copy, const char *use_uuid, switch_core_session_t *session,
+								  const char **deposit_result)
 {
 	char *file_path = NULL, *dir_path = NULL;
 	const char *myid = switch_xml_attr(x_user, "id");
@@ -2900,6 +2901,7 @@ static switch_status_t deliver_vm(vm_profile_t *profile,
 	if (insert_db && switch_file_exists(file_path, pool) == SWITCH_STATUS_SUCCESS) {
 		char *usql;
 		switch_event_t *message_event;
+		switch_status_t insert_status;
 
 		switch_event_create_subclass(&message_event, SWITCH_EVENT_CUSTOM, VM_EVENT_MAINT);
 		switch_event_add_header_string(message_event, SWITCH_STACK_BOTTOM, "VM-Action", "leave-message");
@@ -2925,7 +2927,11 @@ static switch_status_t deliver_vm(vm_profile_t *profile,
 							  myid, domain_name, use_uuid, caller_id_name, caller_id_number,
 							  myfolder, file_path, message_len, read_flags, switch_str_nil(forwarded_by));
 
-		vm_execute_sql(profile, usql, profile->mutex);
+		insert_status = vm_execute_sql(profile, usql, profile->mutex);
+		if (deposit_result) {
+			/* A failed SQL call can leave the actual write outcome unknown. */
+			*deposit_result = insert_status == SWITCH_STATUS_SUCCESS ? "saved" : "unknown";
+		}
 		switch_safe_free(usql);
 
 		update_mwi(profile, myid, domain_name, myfolder, MWI_REASON_NEW);
@@ -3301,7 +3307,7 @@ static switch_status_t voicemail_inject(const char *data, switch_core_session_t 
 									switch_event_create(&my_params, SWITCH_EVENT_REQUEST_PARAMS);
 									status =
 										deliver_vm(profile, ux, domain, path, 0, read_flags, my_params, pool, cid_name, cid_num, forwarded_by,
-												   SWITCH_TRUE, session ? switch_core_session_get_uuid(session) : NULL, session);
+												   SWITCH_TRUE, session ? switch_core_session_get_uuid(session) : NULL, session, NULL);
 									switch_event_destroy(&my_params);
 								}
 								continue;
@@ -3311,7 +3317,7 @@ static switch_status_t voicemail_inject(const char *data, switch_core_session_t 
 							switch_event_create(&my_params, SWITCH_EVENT_REQUEST_PARAMS);
 							status = deliver_vm(profile, ut, domain, path, 0, read_flags,
 												my_params, pool, cid_name, cid_num, forwarded_by, SWITCH_TRUE,
-												session ? switch_core_session_get_uuid(session) : NULL, session);
+												session ? switch_core_session_get_uuid(session) : NULL, session, NULL);
 							switch_event_destroy(&my_params);
 						}
 					}
@@ -3335,7 +3341,7 @@ static switch_status_t voicemail_inject(const char *data, switch_core_session_t 
 							switch_event_create(&my_params, SWITCH_EVENT_REQUEST_PARAMS);
 							status = deliver_vm(profile, ut, domain, path, 0, read_flags,
 												my_params, pool, cid_name, cid_num, forwarded_by, SWITCH_TRUE,
-												session ? switch_core_session_get_uuid(session) : NULL, session);
+												session ? switch_core_session_get_uuid(session) : NULL, session, NULL);
 							switch_event_destroy(&my_params);
 						}
 					}
@@ -3350,7 +3356,7 @@ static switch_status_t voicemail_inject(const char *data, switch_core_session_t 
 				switch_event_create(&my_params, SWITCH_EVENT_REQUEST_PARAMS);
 				status = deliver_vm(profile, ut, domain, path, 0, read_flags,
 									my_params, pool, cid_name, cid_num, forwarded_by, SWITCH_TRUE,
-									session ? switch_core_session_get_uuid(session) : NULL, session);
+									session ? switch_core_session_get_uuid(session) : NULL, session, NULL);
 				switch_event_destroy(&my_params);
 			} else {
 				status = SWITCH_STATUS_FALSE;
@@ -3411,6 +3417,7 @@ static switch_status_t voicemail_leave_main(switch_core_session_t *session, vm_p
 	switch_bool_t skip_record_urgent_check = switch_channel_var_true(channel, "skip_record_urgent_check");
 	switch_bool_t voicemail_skip_goodbye = switch_channel_var_true(channel, "voicemail_skip_goodbye");
 	switch_bool_t vm_enabled = SWITCH_TRUE;
+	const char *deposit_result = "not_saved";
 
 	switch_channel_set_variable(channel, "skip_greeting", NULL);
 	switch_channel_set_variable(channel, "skip_instructions", NULL);
@@ -3677,7 +3684,7 @@ static switch_status_t voicemail_leave_main(switch_core_session_t *session, vm_p
 		switch_channel_get_variables(channel, &vars);
 		status = deliver_vm(profile, x_user, domain_name, file_path, (uint32_t)message_len, read_flags, vars,
 							switch_core_session_get_pool(session), caller_id_name, caller_id_number, NULL, SWITCH_FALSE,
-							switch_core_session_get_uuid(session), session);
+							switch_core_session_get_uuid(session), session, &deposit_result);
 		switch_event_destroy(&vars);
 		if (status == SWITCH_STATUS_SUCCESS) {
 			switch_core_time_duration_t duration;
@@ -3704,6 +3711,7 @@ static switch_status_t voicemail_leave_main(switch_core_session_t *session, vm_p
 
   end:
 
+	switch_channel_set_variable(channel, "vm_deposit_result", deposit_result);
 	xml_safe_free(x_user);
 
 	switch_safe_free(file_path);
